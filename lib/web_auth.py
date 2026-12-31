@@ -26,6 +26,7 @@ MAX_ATTEMPT_KEYS = 4096
 class Credentials:
     username: str
     password_hash: str
+    previous_workspace_identities: tuple[str, ...] = ()
 
 
 class WebAuth:
@@ -44,6 +45,7 @@ class WebAuth:
         """Environment overrides must contain both values; no fallback password."""
         username = os.environ.get("MAYZING_WEB_USER")
         password_hash = os.environ.get("MAYZING_WEB_PASSWORD_HASH")
+        previous_workspace_identities = ()
         if username is None and password_hash is None:
             try:
                 raw = json.loads(self.credentials_path.read_text(encoding="utf-8"))
@@ -52,6 +54,11 @@ class WebAuth:
             if not isinstance(raw, dict):
                 return None
             username, password_hash = raw.get("username"), raw.get("password_hash")
+            previous = raw.get("previous_workspace_identities")
+            if isinstance(previous, list):
+                previous_workspace_identities = tuple(
+                    value for value in previous if isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value)
+                )
         if not isinstance(username, str) or not isinstance(password_hash, str):
             return None
         if not username or username != username.strip() or len(username) > 254:
@@ -63,15 +70,16 @@ class WebAuth:
         method, salt, digest = password_hash.split("$")
         if not (method.startswith("scrypt:") or method.startswith("pbkdf2:")) or not salt or not digest:
             return None
-        return Credentials(username=username, password_hash=password_hash)
+        return Credentials(username, password_hash, previous_workspace_identities)
 
     def _identity(self, credentials: Credentials) -> str:
         payload = json.dumps([credentials.username, credentials.password_hash],
                              ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         return hmac.new(self._secret, b"mayzing-web-auth\x00" + payload, hashlib.sha256).hexdigest()
 
-    def identity(self) -> str:
-        credentials = self.credentials()
+    def identity(self, credentials: Credentials | None = None) -> str:
+        if credentials is None:
+            credentials = self.credentials()
         return self._identity(credentials) if credentials is not None else ""
 
     def authenticate(self, username: str, password: str) -> bool:

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import runpy
 import sqlite3
 import sys
 import tempfile
@@ -246,6 +247,25 @@ class LoginTests(unittest.TestCase):
         self.login()
         self.configure(username="replacement-operator")
         self.assert_denied()
+
+    def test_password_rotation_revokes_login_but_preserves_each_browsers_workspace(self):
+        other = dashboard.app.test_client()
+        self.login()
+        self.login(other)
+        before = (self.info()["workspace_id"], self.info(other)["workspace_id"])
+
+        script = Path(__file__).resolve().parents[1] / "deploy" / "configure-login.py"
+        with patch.object(config, "BASE_DATA_ROOT", self.root), \
+             patch.object(config, "session_secret", return_value=dashboard.app.secret_key):
+            configure = runpy.run_path(str(script))["configure"]
+            self.assertTrue(configure("operator", "replacement-password"))
+
+        self.assert_denied()
+        self.assert_denied(other)
+        self.assertEqual(self.login().status_code, 401)
+        self.assertEqual(self.login(password="replacement-password").status_code, 303)
+        self.assertEqual(self.login(other, password="replacement-password").status_code, 303)
+        self.assertEqual((self.info()["workspace_id"], self.info(other)["workspace_id"]), before)
 
     def test_same_account_browsers_have_separate_workspaces_and_copied_device_cookie_cannot_switch_them(self):
         other = dashboard.app.test_client()

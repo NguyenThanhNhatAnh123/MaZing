@@ -429,7 +429,7 @@ def web_login():
             # Origin is loopback-only behind the tunnel. Do not trust forwarded
             # addresses supplied by arbitrary clients for security decisions.
             key = request.remote_addr or "unknown"
-            identity = WEB_AUTH.identity()
+            identity = WEB_AUTH.identity(credentials)
             if not WEB_AUTH.allow_attempt(key):
                 error, status = "Thử lại sau 15 phút.", 429
             elif WEB_AUTH.authenticate(request.form.get("username", ""), request.form.get("password", "")):
@@ -437,8 +437,12 @@ def web_login():
                 if WEB_AUTH.identity() != identity:
                     abort(503)
                 workspace_id = session.get("workspace_id", "")
+                # Previous identities can restore a browser's signed workspace
+                # only after the current password has been verified.
+                workspace_identity = session.get("login_identity", identity)
                 if (not isinstance(workspace_id, str) or not re.fullmatch(r"[a-f0-9]{32}", workspace_id)
-                        or session.get("login_identity", identity) != identity):
+                        or (workspace_identity != identity
+                            and workspace_identity not in credentials.previous_workspace_identities)):
                     workspace_id = secrets.token_hex(16)
                 token = WEB_AUTH.create_session(workspace_id)
                 if WEB_AUTH.identity() != identity:
